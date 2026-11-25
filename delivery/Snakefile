@@ -1,25 +1,22 @@
 # =============================================================================
-# Snakefile — Pipeline Reprodutível de Coleta, Análise e Slides (CMP223)
+# Snakefile — avr-pqc-bench: Pipeline Reprodutível (CMP223)
 # =============================================================================
-# Como usar (a partir da raiz de delivery/):
-#   snakemake -j1              # Roda TUDO sem a placa: compila os 12 firmwares + design + catálogo + notebook + slides
-#   snakemake -j1 clean        # Limpa todos os artefatos gerados (firmwares, CSVs, figuras, tabelas, slides e outputs do .ipynb)
-#   snakemake -j1 experiment   # Roda nova coleta física na bancada (MCU + LA) e atualiza todo o pipeline
-#   snakemake -n               # Dry-run: exibe o grafo de tarefas pendentes sem executar
+# Uso (dentro do ambiente declarativo `nix develop`):
+#   snakemake -j1                # Compila firmwares + design + catálogo + análise (Quarto/R) + slides
+#   snakemake -n                 # Dry-run: inspeciona o DAG sem executar
+#   snakemake -j1 firmware       # Compila apenas os 12 firmwares bare-metal do ATmega4809
+#   snakemake -j1 artigo         # Compila artigo/main.pdf (template ACM)
+#   snakemake -j1 bench          # Apenas coleta física na bancada (ATmega4809 + LA)
+#   snakemake -j1 experiment     # Coleta física na bancada + atualiza todo o pipeline
+#   snakemake -j1 experiment_O0  # Campanha complementar -O0 vs. controles -O3
+#   snakemake -j1 clean          # Remove todos os artefatos gerados (preserva código e dados brutos)
 # =============================================================================
 
 import glob
-import json
 import os
-import pathlib
 import shutil
-import tarfile
 
 configfile: "src/analysis/config.yaml"
-
-# Caminhos relativos à raiz do pacote
-PYTHON = ".venv/bin/python" if os.path.exists(".venv/bin/python") else "python3"
-ENV_PREFIX = 'LD_LIBRARY_PATH=".venv/lib:${LD_LIBRARY_PATH:-}"' if os.path.exists(".venv/lib") else ""
 
 RAW_TELEMETRY = sorted(glob.glob("data/experiments/exp_*/raw/telemetry_*.json"))
 
@@ -38,8 +35,11 @@ PREPARE_CSVS = [
     "results/processed/bench_history_tidy.csv",
     "results/processed/campaigns_history.csv",
     "results/processed/bench_tidy.csv",
+    "results/processed/bench_O0_tidy.csv",
+    "results/processed/build_failures.csv",
     "results/processed/la_vs_uart_overhead.csv",
     "results/processed/flash_sizes.csv",
+    "results/processed/la_clock.csv",
 ]
 
 ANALYSIS_CSVS = [
@@ -51,6 +51,12 @@ ANALYSIS_CSVS = [
     "results/processed/cmp_kyber_vs_ctru.csv",
     "results/processed/cmp_ecdh_vs_kyber.csv",
     "results/processed/cmp_ecdh_vs_ctru.csv",
+    "results/processed/diag_4plot.csv",
+    "results/processed/efeito_bateria.csv",
+    "results/processed/carga_blocos.csv",
+    "results/processed/la_clock_corrigido.csv",
+    "results/processed/clock_vs_latencia.csv",
+    "results/processed/O0_viabilidade.csv",
 ]
 
 PROCESSED_CSVS = PREPARE_CSVS + ANALYSIS_CSVS
@@ -60,7 +66,7 @@ LATEX_TABLES = [
     "results/tables/anova.tex",
 ]
 
-FIGURE_NAMES = [
+TIKZ_FIGURE_NAMES = [
     "historico_todos_experimentos",
     "oscillogram",
     "drift_kyber_asm",
@@ -68,14 +74,21 @@ FIGURE_NAMES = [
     "latency",
     "histogram_latency",
     "bimodality",
-    "residuals",
     "tradeoff",
+]
+
+RASTER_FIGURE_NAMES = [
+    "residuals",
 ]
 
 FIGURES = [
     f"results/figures/{name}.{ext}"
-    for name in FIGURE_NAMES
+    for name in TIKZ_FIGURE_NAMES
     for ext in ["tex", "pdf", "png"]
+] + [
+    f"results/figures/{name}.{ext}"
+    for name in RASTER_FIGURE_NAMES
+    for ext in ["pdf", "png"]
 ]
 
 SLIDE_FIGURES = [
@@ -95,7 +108,8 @@ SLIDE_DECKS = [
     "results/slides/02-parcial.html",
 ]
 
-# ---- Meta padrão (sem placa): compila os 12 firmwares + design + catálogo + notebook + slides ----
+
+# ---- Meta padrão (sem hardware): firmwares + design + catálogo + análise + slides ----
 rule all:
     input:
         FIRMWARE_HEX,
@@ -105,12 +119,13 @@ rule all:
         LATEX_TABLES,
         FIGURES,
         SLIDE_FIGURES,
-        SLIDE_DECKS
+        SLIDE_DECKS,
+
 
 # ---- 0. Compilação bare-metal dos 12 firmwares AVR (ATmega4809 @ 20 MHz) ----
 rule build_firmware:
     output:
-        hex="src/firmware/atmega4809/build/firmware-{alg}-{var}-20MHz-{opt}.hex"
+        hex="src/firmware/atmega4809/build/firmware-{alg}-{var}-20MHz-{opt}.hex",
     shell:
         r"""
         rm -f src/firmware/atmega4809/build/*.o src/firmware/atmega4809/build/*.elf
@@ -118,62 +133,68 @@ rule build_firmware:
         cp src/firmware/atmega4809/build/firmware-{wildcards.alg}-{wildcards.var}.hex {output.hex}
         """
 
+
 rule firmware:
     input:
-        FIRMWARE_HEX
+        FIRMWARE_HEX,
+
 
 # ---- 1. Matriz de planejamento experimental fatorial (pyDOE3) ----
 rule design:
     input:
-        "src/analysis/config.yaml"
+        "src/analysis/config.yaml",
     output:
-        "results/processed/design.csv"
+        "results/processed/design.csv",
     shell:
-        "{ENV_PREFIX} {PYTHON} src/analysis/design.py --config {input} --out {output}"
+        "python3 src/analysis/design.py --config {input} --out {output}"
 
-# ---- 2. Auditoria dos dados brutos e geração do catálogo de campanhas ----
+
+# ---- 2. Auditoria dos dados brutos e catálogo de campanhas ----
 rule catalog:
     input:
-        RAW_TELEMETRY
+        RAW_TELEMETRY,
     output:
-        "data/experiments/catalog.csv"
+        "data/experiments/catalog.csv",
     shell:
-        "{ENV_PREFIX} {PYTHON} src/analysis/catalog.py"
+        "python3 src/analysis/catalog.py"
+
 
 # ---- 3a. Ingestão dos dados brutos (prepare.py -> results/processed/) ----
 rule prepare:
     input:
         catalog="data/experiments/catalog.csv",
-        script="src/analysis/prepare.py"
+        script="src/analysis/prepare.py",
     output:
-        PREPARE_CSVS
+        PREPARE_CSVS,
     shell:
-        "{ENV_PREFIX} {PYTHON} {input.script}"
+        "python3 {input.script}"
 
-# ---- 3b. Execução completa do caderno analise.qmd em R/Quarto (estatística, tabelas e figuras TikZ/PDF/PNG) ----
-rule analysis_notebook:
+
+# ---- 3b. Caderno Quarto em R (estatística, tabelas LaTeX e figuras TikZ/PDF/PNG) ----
+rule analysis:
     input:
         csvs=PREPARE_CSVS,
         qmd="src/analysis/analise.qmd",
         tema="src/analysis/R/tema.R",
-        photo="slides/figures/bancada.jpg"
+        photo="slides/figures/bancada.jpg",
     output:
         ANALYSIS_CSVS,
         LATEX_TABLES,
         FIGURES,
         SLIDE_FIGURES,
-        "src/analysis/analise.html"
+        "src/analysis/analise.html",
     shell:
         "quarto render {input.qmd}"
 
-# ---- 4. Renderização das apresentações Marp (PDF e HTML) ----
+
+# ---- 4. Apresentações Marp (PDF e HTML) ----
 rule slides:
     input:
         md1="slides/01-proposta.md",
         md2="slides/02-parcial.md",
-        figs=SLIDE_FIGURES
+        figs=SLIDE_FIGURES,
     output:
-        SLIDE_DECKS
+        SLIDE_DECKS,
     shell:
         r"""
         if [ ! -d "node_modules" ]; then npm ci --no-audit --no-fund; fi
@@ -181,7 +202,46 @@ rule slides:
         npm run html
         """
 
-# ---- 5. Experimento completo na bancada física (com placa conectada) + atualização de tudo ----
+
+# ---- 5. Artigo final em LaTeX (template ACM, compilado sob demanda) ----
+rule artigo:
+    input:
+        tex="artigo/main.tex",
+        bib="artigo/referencias.bib",
+        tables=LATEX_TABLES,
+        figures=FIGURES,
+    output:
+        "artigo/main.pdf",
+    shell:
+        r"""
+        cd artigo
+        pdflatex -interaction=nonstopmode -halt-on-error main.tex
+        bibtex main
+        pdflatex -interaction=nonstopmode -halt-on-error main.tex
+        pdflatex -interaction=nonstopmode -halt-on-error main.tex
+        """
+
+
+# ---- 6. Coleta física na bancada (ATmega4809 + LA) ----
+rule bench:
+    params:
+        port=config.get("port", config.get("serial_port", "/dev/ttyACM0")),
+        n=config.get("iterations", 30),
+        seed=config.get("seed", 42),
+        tag=config.get("tag", "bench_campanha_completa_la_nix"),
+        blocks=config.get("blocks", 5),
+    shell:
+        r"""
+        python3 src/analysis/run_experiment.py \
+            --mode bench --port {params.port} \
+            --alg all --variants asm ref --opts O3 Os --clocks 20 \
+            -n {params.n} --seed {params.seed} --blocks {params.blocks} \
+            --tag {params.tag}
+        python3 src/analysis/catalog.py
+        """
+
+
+# ---- 6b. Experimento completo na bancada + atualização de todo o pipeline ----
 rule experiment:
     params:
         mode=config.get("mode", "bench"),
@@ -189,127 +249,58 @@ rule experiment:
         n=config.get("iterations", 30),
         seed=config.get("seed", 42),
         tag=config.get("tag", "bench_campanha_completa_la_nix"),
-        blocks=config.get("blocks", 5)
+        blocks=config.get("blocks", 5),
     shell:
         r"""
-        {ENV_PREFIX} {PYTHON} src/analysis/run_experiment.py \
+        python3 src/analysis/run_experiment.py \
             --mode {params.mode} --port {params.port} \
             --alg all --variants asm ref --opts O3 Os --clocks 20 \
             -n {params.n} --seed {params.seed} --blocks {params.blocks} \
             --tag {params.tag}
-        {ENV_PREFIX} {PYTHON} src/analysis/design.py --config src/analysis/config.yaml --out results/processed/design.csv
-        {ENV_PREFIX} {PYTHON} src/analysis/catalog.py
-        {ENV_PREFIX} {PYTHON} src/analysis/prepare.py
+        python3 src/analysis/design.py --config src/analysis/config.yaml --out results/processed/design.csv
+        python3 src/analysis/catalog.py
+        python3 src/analysis/prepare.py
         quarto render src/analysis/analise.qmd
         if [ ! -d "node_modules" ]; then npm ci --no-audit --no-fund; fi
         npm run pdf
         npm run html
         """
 
-# ---- 6. Apenas coleta física na bancada (ATmega4809 + Analisador Lógico 24 MHz) ----
-rule bench:
-    params:
-        port=config.get("port", config.get("serial_port", "/dev/ttyACM0")),
-        n=config.get("iterations", 30),
-        seed=config.get("seed", 42),
-        tag=config.get("tag", "bench_campanha_completa_la_nix"),
-        blocks=config.get("blocks", 5)
-    shell:
-        r"""
-        {ENV_PREFIX} {PYTHON} src/analysis/run_experiment.py \
-            --mode bench --port {params.port} \
-            --alg all --variants asm ref --opts O3 Os --clocks 20 \
-            -n {params.n} --seed {params.seed} --blocks {params.blocks} \
-            --tag {params.tag}
-        {ENV_PREFIX} {PYTHON} src/analysis/catalog.py
-        """
 
-# ---- 6b. Campanha complementar sem otimização: -O0 vs. controles -O3 na mesma sessão ----
-# As configurações que não compilam em -O0 (Flash ou asm do micro-ecc) ficam em
-# raw/build_failures.csv; o -O3 delas é pulado (--drop-unpaired). Um bloco que trave
-# (ex.: estouro de pilha) descarta só a sua configuração (--keep-going).
+# ---- 6c. Campanha complementar sem otimização (-O0 vs. controles -O3) ----
 rule experiment_O0:
     params:
         port=config.get("port", config.get("serial_port", "/dev/ttyACM0")),
         n=config.get("iterations", 30),
         seed=config.get("seed", 42),
-        blocks=config.get("blocks", 5)
+        blocks=config.get("blocks", 5),
     shell:
         r"""
-        {ENV_PREFIX} {PYTHON} src/analysis/run_experiment.py \
+        python3 src/analysis/run_experiment.py \
             --mode bench --port {params.port} \
             --alg all --variants asm ref --opts O0 O3 --clocks 20 \
             -n {params.n} --seed {params.seed} --blocks {params.blocks} \
             --skip-unbuildable --drop-unpaired --keep-going \
             --tag bench_O0_vs_O3 || echo "!! campanha -O0 incompleta (veja schedule.json)"
-        {ENV_PREFIX} {PYTHON} src/analysis/catalog.py
-        {ENV_PREFIX} {PYTHON} src/analysis/prepare.py
+        python3 src/analysis/catalog.py
+        python3 src/analysis/prepare.py
         quarto render src/analysis/analise.qmd
         """
 
-# ---- 7. Gera o pacote compactado ../delivery.tgz (<16 MB) sem alterar os CSVs em disco ----
-rule package:
-    run:
-        import io
-        exclude_dirs = {".venv", "node_modules", ".snakemake", "__pycache__", ".ipynb_checkpoints", "build", ".quarto", "analise_files", ".cache"}
-        exclude_files = {".env", "delivery.tgz", "parcial.tgz", "analise.html"}
 
-        def _compact_la(raw_bytes: bytes, is_kyber_osc: bool) -> bytes:
-            lines = raw_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
-            if len(lines) < 5000:
-                return raw_bytes
-            out, data_rows = [], []
-            for line in lines:
-                if line.startswith("#") or line.startswith("sample_idx"):
-                    out.append(line)
-                else:
-                    parts = line.split(",")
-                    if len(parts) >= 3:
-                        data_rows.append((float(parts[1]), parts[2], line))
-            n = len(data_rows)
-            for i, (t_s, d0, line) in enumerate(data_rows):
-                keep = (i == 0 or i == n - 1 or (is_kyber_osc and t_s <= 2.0))
-                if not keep and (data_rows[i - 1][1] != d0 or (i + 1 < n and data_rows[i + 1][1] != d0)):
-                    keep = True
-                if keep:
-                    out.append(line)
-            return "".join(out).encode("utf-8")
-
-        out_tgz = "../delivery.tgz"
-        with tarfile.open(out_tgz, "w:gz") as tar:
-            for root, dirs, files in os.walk("."):
-                dirs[:] = sorted(d for d in dirs if d not in exclude_dirs)
-                rel_root = pathlib.Path("delivery") / pathlib.Path(root)
-                tar.add(root, arcname=str(rel_root), recursive=False)
-                for fname in sorted(files):
-                    if fname in exclude_files or fname.endswith(".pyc"):
-                        continue
-                    fpath = pathlib.Path(root) / fname
-                    arcpath = rel_root / fname
-                    parts = arcpath.parts
-                    if len(parts) >= 3 and parts[0] == "delivery" and parts[1] == "results" and fname != ".gitkeep":
-                        continue
-                    if len(parts) == 4 and parts[:3] == ("delivery", "slides", "figures") and fname.endswith(".png"):
-                        continue
-                    if fname.startswith("la_") and fname.endswith(".csv"):
-                        data = _compact_la(fpath.read_bytes(), fname in ("la_kyber512_asm_O3_20MHz.csv", "la_kyber512_asm_O3_20MHz_b01.csv"))
-                        ti = tar.gettarinfo(str(fpath), arcname=str(arcpath))
-                        ti.size = len(data)
-                        tar.addfile(ti, io.BytesIO(data))
-                    else:
-                        tar.add(str(fpath), arcname=str(arcpath), recursive=False)
-        shutil.copy2(out_tgz, "../parcial.tgz")
-        size_mb = os.path.getsize(out_tgz) / (1024 * 1024)
-        print(f"[PACKAGE] Gerados {out_tgz} e ../parcial.tgz ({size_mb:.2f} MB) — arquivos em disco preservados integralmente.")
-
-# ---- 8. Limpeza de todos os artefatos derivados para testar do zero ----
+# ---- 7. Limpeza de todos os artefatos gerados ----
 rule clean:
     run:
-        shutil.rmtree("src/firmware/atmega4809/build", ignore_errors=True)
-        shutil.rmtree("results/.cache", ignore_errors=True)
-        shutil.rmtree("src/analysis/analise_files", ignore_errors=True)
-        shutil.rmtree(".quarto", ignore_errors=True)
-        for pattern in [
+        for d in [
+            "src/firmware/atmega4809/build",
+            "results/.cache",
+            "results/figures/diagnostico",
+            "src/analysis/analise_files",
+            ".quarto",
+        ]:
+            shutil.rmtree(d, ignore_errors=True)
+
+        patterns = [
             "results/processed/*.csv",
             "results/tables/*.tex",
             "results/figures/*.tex",
@@ -318,16 +309,26 @@ rule clean:
             "results/slides/*",
             "slides/figures/*.png",
             "src/analysis/analise.html",
-        ]:
+            "src/analysis/*.knit.md",
+            "src/analysis/*.rmarkdown",
+            "artigo/figures/*.tex",
+            "artigo/figures/*.pdf",
+            "artigo/figures/*.png",
+            "artigo/tables/*.tex",
+            "artigo/main.pdf",
+            "artigo/*.aux",
+            "artigo/*.log",
+            "artigo/*.out",
+            "artigo/*.toc",
+            "artigo/*.fls",
+            "artigo/*.fdb_latexmk",
+            "artigo/*.synctex.gz",
+            "artigo/*.bbl",
+            "artigo/*.blg",
+            "artigo/*.cut",
+        ]
+        for pattern in patterns:
             for f in glob.glob(pattern):
-                if os.path.isfile(f):
+                if os.path.isfile(f) and os.path.basename(f) != ".gitkeep":
                     os.remove(f)
-        nb_path = pathlib.Path("src/analysis/analise.ipynb")
-        if nb_path.exists():
-            nb = json.loads(nb_path.read_text(encoding="utf-8"))
-            for c in nb.get("cells", []):
-                if c.get("cell_type") == "code":
-                    c["outputs"] = []
-                    c["execution_count"] = None
-            nb_path.write_text(json.dumps(nb, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print("[OK] Ambiente limpo! Todos os resultados gerados foram removidos.")

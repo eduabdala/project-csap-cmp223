@@ -79,7 +79,7 @@ O método é cíclico: os resultados de uma rodada revisam as etapas anteriores.
 - CTRU-Light e ECDH usaram semente fixa;
 - o clock do MCU variou sem controle.
 
-Isso volta às etapas 4, 7 e 8: o clock e a temperatura passam a ser parâmetros registrados, a carga ganha aquecimento e sementes registradas, e o planejamento usa blocos sorteados. Depois disso vem uma nova campanha. Detalhes em `docs/diagnostico-4plots.md`.
+Isso volta às etapas 4, 7 e 8: o clock e a temperatura passam a ser parâmetros registrados, a carga ganha aquecimento e sementes registradas, e o planejamento usa blocos sorteados. Depois disso vem uma nova campanha. Os diagnósticos e ações corretivas estão detalhados na Seção 3.3.
 
 ```{r setup}
 suppressPackageStartupMessages({
@@ -678,9 +678,8 @@ Como usar os resultados acima:
 ### 3.3 Causas dos padrões: o que ficou fora de controle
 
 Os 4-plots mostram degraus, padrões periódicos, autocorrelação e tendências.
-Esta seção separa as causas com os dados brutos: o instrumento, a entrada
-(semente), a ordem de execução, a carga de trabalho e o clock do MCU. O
-diagnóstico completo, com as ações, está em `docs/diagnostico-4plots.md`.
+Esta seção separa as causas diretamente a partir dos dados brutos: o instrumento,
+a entrada (semente), a ordem de execução, a carga de trabalho e o clock do MCU.
 
 **Instrumento.** O analisador suporta 24 MHz, mas a taxa usada vem do
 cabeçalho de cada CSV (`--la-rate` do `trigger.py`). A resolução da latência é
@@ -732,7 +731,8 @@ df_hist |>
   pivot_wider(names_from = validacao, values_from = n, values_fill = 0)
 ```
 
-**Entrada fixa (semente).** Até o commit `6374aca`, o CTRU-Light usava o
+**Entrada fixa (semente).** Antes da unificação do gerador de entropia no
+harness (`src/firmware/common/rng_glue.c`), o CTRU-Light usava o
 gerador do vendor e o ECDH o `default_RNG` do micro-ecc, os dois com semente
 constante. Cada gravação repete a mesma sequência de chaves. Se isso
 acontece, as rejeições do CTRU-Light seguem o mesmo padrão em toda
@@ -939,8 +939,7 @@ mostrar(salvar_diag(fig_clock(), file.path(DIAG_DIR, "clock_vs_latencia.png"),
                     larg = 11, alt = 5, legenda = "top"))
 ```
 
-Resumo do que esta seção mostra (valores da bateria #19 em
-`docs/diagnostico-4plots.md`):
+Resumo do que esta seção mostra (baterias #17 a #19):
 
 - **Quantização:** as campanhas foram amostradas a 100 kHz (10 µs). Isso explica os degraus nos gráficos
   de probabilidade normal, a grade nos *lag plots* e o MsgCrypt entre 0,02 e
@@ -949,7 +948,7 @@ Resumo do que esta seção mostra (valores da bateria #19 em
   correta.
 - **Semente fixa:** o padrão de rejeições do CTRU-Light se repete em toda configuração e
   bateria, e a mesma repetição se correlaciona entre baterias no CTRU-Light e
-  no ECDH. É pseudorreplicação. Corrigido no firmware em `6374aca`.
+  no ECDH. É pseudorreplicação. Corrigido no firmware com o roteamento unificado do RNG (`src/firmware/common/rng_glue.c`).
 - **Kyber:** as rodadas lentas coincidem nas três operações, e a dispersão do modo
   principal é compartilhada entre KeyGen e Encaps da mesma rodada. As duas
   coisas vêm da entrada (matriz $A$), não do instrumento.

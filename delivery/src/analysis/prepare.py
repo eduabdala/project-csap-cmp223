@@ -1,9 +1,8 @@
 """Ingestão dos dados brutos para a análise em R (src/analysis/analise.qmd).
 
 Lê apenas os arquivos brutos versionados em data/experiments/ e grava as bases
-tidy em results/processed/. É a mesma lógica das células 3, 6 e 14 do
-analise.ipynb, separada para que a estatística, as tabelas e as figuras fiquem
-no caderno Quarto.
+tidy em results/processed/, separando a ingestão da estatística, tabelas e
+figuras produzidas pelo caderno Quarto (src/analysis/analise.qmd).
 
 Saídas (results/processed/):
   bench_history_tidy.csv   todas as observações das campanhas de bancada, com

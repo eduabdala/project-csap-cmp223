@@ -1,5 +1,5 @@
 {
-  description = "CMP223 — AVR toolchain (ATmega4809) + reproducible PQC analysis";
+  description = "avr-pqc-bench — AVR toolchain (ATmega4809) + reproducible PQC benchmark & analysis";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.05";
@@ -95,23 +95,13 @@
           (python3.withPackages (ps: with ps; [
             numpy
             pandas
-            scipy
-            statsmodels
-            matplotlib
-            seaborn
-            plotnine
-            pillow
-            jupyter
-            nbconvert
-            ipykernel
-            pyserial
             pyyaml
           ] ++ [ pyDOE3 ]))
         ];
       in
       {
         devShells.default = pkgs.mkShell {
-          name = "cmp223-dev";
+          name = "avr-pqc-bench-dev";
           packages = avr ++ bench ++ analysis ++ [ pkgs.glibcLocales ];
           LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
           LC_ALL = "C.UTF-8";
@@ -121,37 +111,38 @@
           ];
 
           shellHook = ''
-            echo "CMP223 devShell — AVR + analysis"
+            echo "avr-pqc-bench devShell — AVR + R/Quarto + Snakemake (CMP223)"
             echo "  $(avr-gcc --version | head -1)"
-            echo "  build:  make -C src/firmware"
-            echo "  vendor: src/scripts/vendor-pqc.sh"
+            echo "  pipeline: snakemake -j1"
+            echo "  dry-run:  snakemake -n"
+            echo "  clean:    snakemake -j1 clean"
           '';
         };
 
-        # Lightweight shell only for building and flashing the firmware (no Python/Snakemake).
+        # Lightweight shell only for building and flashing the firmware (no R/Quarto/Snakemake).
         devShells.firmware = pkgs.mkShell {
-          name = "cmp223-firmware";
+          name = "avr-pqc-bench-firmware";
           packages = avr ++ [ pkgs.avrdude pkgs.picocom ];
 
           shellHook = ''
-            echo "CMP223 firmware shell — AVR toolchain + avrdude"
+            echo "avr-pqc-bench firmware shell — AVR toolchain + avrdude"
             echo "  $(avr-gcc --version | head -1)"
-            echo "  build:  make -C src/firmware ALG=kyber512 VARIANT=asm OPT=-O3"
-            echo "  flash:  make -C src/firmware ALG=kyber512 VARIANT=asm flash PORT=/dev/ttyACM0"
+            echo "  build:  make -C src/firmware/atmega4809 ALG=kyber512 VARIANT=asm OPT=-O3"
+            echo "  flash:  make -C src/firmware/atmega4809 ALG=kyber512 VARIANT=asm flash PORT=/dev/ttyACM0"
           '';
         };
 
         # Firmware build as a derivable/reproducible package.
         # Requires pqc/<alg>/<variant>/ to be vendored first (vendor-pqc.sh).
         packages.firmware = pkgs.stdenv.mkDerivation {
-          pname = "cmp223-firmware";
+          pname = "avr-pqc-bench-firmware";
           version = "0.1.0";
           src = ./src/firmware;
           nativeBuildInputs = with pkgs.pkgsCross.avr.buildPackages; [ gcc binutils ];
-          buildPhase = "make";
+          buildPhase = "make -C atmega4809 all";
           installPhase = ''
             mkdir -p $out
-            cp build/*.hex build/*.elf build/*.map $out/ 2>/dev/null || true
+            cp atmega4809/build/*.hex atmega4809/build/*.elf atmega4809/build/*.map $out/ 2>/dev/null || true
           '';
         };
       });

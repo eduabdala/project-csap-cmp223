@@ -1,7 +1,7 @@
 /*
  * main.c — PQC measurement harness on the ATmega4809 (Arduino Nano Every).
  *
- * Implements the state machine from the roadmap (docs/roadmap.md, 1.3):
+ * Implements the measurement harness state machine:
  *   - Serial trigger protocol (CMD_KEYGEN / CMD_ENCAPS / CMD_DECAPS).
  *   - Measurement window marked by a 1-cycle GPIO toggle (VPORTx.OUT).
  *   - Stack watermarking with the 0xAA pattern to measure peak stack usage.

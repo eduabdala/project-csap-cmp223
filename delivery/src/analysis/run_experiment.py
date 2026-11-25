@@ -260,16 +260,6 @@ def simulate_trial(task, trial_order, rng):
         "energy_method": "model",
     }
 
-def generate_histograms(raw_csv_path, output_prefix):
-    """Render Freedman-Diaconis distribution histograms via plot_histogram.py (best-effort)."""
-    script = "src/analysis/plot_histogram.py"
-    if not os.path.exists(script):
-        return
-    cmd = [sys.executable, script, "--in", raw_csv_path, "--out", output_prefix]
-    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if res.returncode != 0:
-        print(">> [INFO] plot_histogram.py ignorado (figuras geradas pelo analise.qmd).", file=sys.stderr)
-
 def aggregate_experiment(raw_records, summary_csv_path):
     """Compute Jain-standard statistics (Mean, Std Dev, 95% CI, Median, IQR)."""
     grouped = {}
@@ -769,15 +759,7 @@ def main():
     summary_rows = aggregate_experiment(raw_records, summary_csv_path)
     print(f">> [DATA] Saved aggregated summary statistics -> {summary_csv_path}")
 
-    # 8. Render Freedman-Diaconis distribution histogram & raw timeseries plots
-    hist_prefix = os.path.join(exp_dir, "figures", "histogram")
-    generate_histograms(raw_csv_path, hist_prefix)
-    import shutil
-    uni_png = f"{hist_prefix}_unified_real_scale.png"
-    if os.path.exists(uni_png):
-        shutil.copyfile(uni_png, f"{hist_prefix}.png")
-
-    # 9. Write final markdown report
+    # 8. Write final markdown report
     write_markdown_report(exp_dir, args, summary_rows, raw_records, total_trials)
 
     if failed:
