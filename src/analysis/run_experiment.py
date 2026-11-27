@@ -155,7 +155,7 @@ def flash_firmware(hex_path, port="/dev/ttyACM0", max_retries=3):
         time.sleep(1.0)
     return False
 
-def run_hardware_collection(port, repeats, exp_dir, combo, use_la=False, suffix=""):
+def run_hardware_collection(port, repeats, exp_dir, combo, use_la=False, suffix="", scope_opts=None):
     """Call trigger.py to execute battery BM and record timing and telemetry from the board.
 
     `suffix` (ex.: "_b03") separa os arquivos brutos de cada bloco da mesma configuração.
@@ -164,6 +164,7 @@ def run_hardware_collection(port, repeats, exp_dir, combo, use_la=False, suffix=
     json_path = os.path.join(exp_dir, "raw", f"telemetry_{prefix}.json")
     log_path = os.path.join(exp_dir, "raw", f"console_{prefix}.log")
     la_csv = os.path.join(exp_dir, "raw", f"la_{prefix}.csv")
+    scope_dir = os.path.join(exp_dir, "raw", f"scope_{prefix}")
 
     # Dynamic timeout: ECDH requires ~3.2s-14.3s per op on 8-bit AVR
     timeout_sec = 35.0 if combo["alg"] == "ecdh" else 15.0
@@ -180,7 +181,21 @@ def run_hardware_collection(port, repeats, exp_dir, combo, use_la=False, suffix=
         "--timeout", str(timeout_sec),
         "--json-out", json_path
     ]
-    if use_la:
+    if scope_opts:
+        cmd.extend([
+            "--scope-out", scope_dir,
+            "--scope-resource", scope_opts["resource"],
+            "--scope-dialect", scope_opts["dialect"],
+            "--scope-trigger-ch", scope_opts["trigger_ch"],
+            "--scope-shunt-ohms", str(scope_opts["shunt_ohms"]),
+            "--scope-vdd", str(scope_opts["vdd"]),
+            "--scope-trigger-level", str(scope_opts["trigger_level"]),
+        ])
+        if scope_opts.get("shunt_ch"):
+            cmd.extend(["--scope-shunt-ch", scope_opts["shunt_ch"]])
+        if scope_opts.get("vbat_ch"):
+            cmd.extend(["--scope-vbat-ch", scope_opts["vbat_ch"]])
+    elif use_la:
         cmd.extend(["--la-out", la_csv])
 
     print(f">> [COLLECT] Running hardware collection on {port}: {' '.join(cmd)}")
@@ -427,11 +442,17 @@ def build_block_plan(combos, n, n_blocks, rng):
     return plan
 
 def write_schedule(path, plan):
-    """Grava o plano executado (atualizado a cada bloco, para diagnosticar campanhas interrompidas)."""
+    """Grava o plano executado em JSON e CSV (atualizado a cada bloco, para diagnosticar campanhas interrompidas)."""
     keys = ["block_order", "alg", "variant", "opt", "clock_mhz", "block", "n_reps",
             "status", "started_at", "finished_at"]
+    rows = [{k: blk[k] for k in keys} for blk in plan]
     with open(path, "w") as f:
-        json.dump([{k: blk[k] for k in keys} for blk in plan], f, indent=2)
+        json.dump(rows, f, indent=2)
+    csv_path = os.path.splitext(path)[0] + ".csv"
+    with open(csv_path, "w", newline="") as f_csv:
+        w = csv.DictWriter(f_csv, fieldnames=keys)
+        w.writeheader()
+        w.writerows(rows)
 
 def main():
     ap = argparse.ArgumentParser(description="Automated Experiment Runner & Directory Generator")
@@ -448,6 +469,18 @@ def main():
                     help="Enable hardware logic analyzer capture via sigrok-cli (DEFAULT: True)")
     ap.add_argument("--no-la", dest="use_la", action="store_false",
                     help="Disable hardware logic analyzer capture")
+    ap.add_argument("--use-scope", action="store_true",
+                    help="Use SCPI oscilloscope instead of logic analyzer (for GPIO timing and optional battery/shunt energy)")
+    ap.add_argument("--scope-resource", default="/dev/usbtmc0",
+                    help="Oscilloscope SCPI resource (e.g. /dev/usbtmc0, 192.168.1.50:5025, USB0::...::INSTR)")
+    ap.add_argument("--scope-dialect", choices=["generic", "tektronix", "keysight", "minipa", "hantek", "rigol", "siglent"],
+                    default="generic", help="Oscilloscope SCPI dialect (default: generic)")
+    ap.add_argument("--scope-trigger-ch", default="CH1", help="Oscilloscope GPIO trigger channel (default: CH1)")
+    ap.add_argument("--scope-shunt-ch", default=None, help="Optional oscilloscope shunt voltage channel (e.g. CH2)")
+    ap.add_argument("--scope-vbat-ch", default=None, help="Optional oscilloscope battery voltage channel (e.g. CH3)")
+    ap.add_argument("--shunt-ohms", type=float, default=1.0, help="Shunt resistor value in Ohms (default: 1.0)")
+    ap.add_argument("--vdd", type=float, default=5.0, help="Nominal supply voltage in Volts (default: 5.0)")
+    ap.add_argument("--scope-trigger-level", type=float, default=1.5, help="GPIO trigger threshold in Volts (default: 1.5)")
     ap.add_argument("--variants", nargs="+", default=["asm", "ref"],
                     help="Variants to evaluate (default: asm ref)")
     ap.add_argument("--opts", nargs="+", default=["O3"],
@@ -533,12 +566,23 @@ def main():
             op_name = op_map.get(op_code, item.get("op_name", "").lower())
             k = (key, op_name)
             rep_counter[k] = rep_counter.get(k, 0) + 1
+            has_scope = item.get("t_scope_ms") is not None
             has_la = item.get("t_la_ms") is not None
-            lat_ms = item["t_la_ms"] if has_la else item["t_exec_ms"]
+            if has_scope:
+                lat_ms = item["t_scope_ms"]
+                cycles = item["cycles_scope"]
+                lat_method = "oscilloscope_gpio"
+            elif has_la:
+                lat_ms = item["t_la_ms"]
+                cycles = item["cycles_la"]
+                lat_method = "saleae_logic_analyzer_gpio"
+            else:
+                lat_ms = item["t_exec_ms"]
+                cycles = int(round(lat_ms * blk["clock_mhz"] * 1000))
+                lat_method = "host_serial_first_byte"
             tot_ms = item.get("t_total_ms", lat_ms)
-            clk = blk["clock_mhz"]
-            cycles = item["cycles_la"] if has_la else int(round(lat_ms * clk * 1000))
-            lat_method = "saleae_logic_analyzer_gpio" if has_la else "host_serial_first_byte"
+            has_energy = item.get("energy_uj") is not None
+            energy_method = "oscilloscope_shunt" if has_energy else "not_measured"
             raw_records.append({
                 "run_order": len(raw_records) + 1,
                 "block": blk["block"],
@@ -553,14 +597,16 @@ def main():
                 "latency_ms": lat_ms,
                 "latency_host_serial_ms": item["t_exec_ms"],
                 "latency_la_gpio_ms": item.get("t_la_ms"),
+                "latency_scope_gpio_ms": item.get("t_scope_ms"),
                 "total_time_ms": tot_ms,
                 "cycles": cycles,
                 "stack_peak_b": item["stack_peak"],
                 "sram_total_b": item.get("sram_total", 6144),
                 "sram_headroom_pct": item.get("sram_headroom", round((6144 - item["stack_peak"]) / 6144 * 100.0, 2)),
                 "payload_bytes": item.get("payload_bytes", 0),
-                "current_ma": None,
-                "energy_uj": None,
+                "current_ma": item.get("current_ma"),
+                "energy_uj": item.get("energy_uj"),
+                "vbat_v": item.get("vbat_v"),
                 "kem_validated": item.get("kem_validated"),
                 "msg_validated": item.get("msg_validated"),
                 "kem_rc": item.get("kem_rc"),
@@ -569,7 +615,7 @@ def main():
                 "status": item.get("status", "OK"),
                 "data_source": "bench",
                 "latency_method": lat_method,
-                "energy_method": "not_measured",
+                "energy_method": energy_method,
             })
 
     def _checkpoint_tidy():
@@ -726,11 +772,24 @@ def main():
                   f"- bloco {blk['block']}/{args.blocks} ({blk['n_reps']} rodadas)")
             blk["started_at"] = datetime.datetime.now().isoformat()
             ok_coll, parsed_runs = False, []
+            scope_opts = None
+            if args.use_scope:
+                scope_opts = {
+                    "resource": args.scope_resource,
+                    "dialect": args.scope_dialect,
+                    "trigger_ch": args.scope_trigger_ch,
+                    "shunt_ch": args.scope_shunt_ch,
+                    "vbat_ch": args.scope_vbat_ch,
+                    "shunt_ohms": args.shunt_ohms,
+                    "vdd": args.vdd,
+                    "trigger_level": args.scope_trigger_level,
+                }
             for attempt in range(1, args.retries + 1):
                 if not flash_firmware(hex_files[key], port=args.port):
                     continue
                 ok_coll, parsed_runs = run_hardware_collection(
-                    args.port, blk["n_reps"], exp_dir, blk, use_la=args.use_la, suffix=suffix)
+                    args.port, blk["n_reps"], exp_dir, blk,
+                    use_la=(args.use_la and not args.use_scope), suffix=suffix, scope_opts=scope_opts)
                 if ok_coll and len(parsed_runs) >= expected_runs:
                     break
                 print(f"!! [RETRY {attempt}/{args.retries}] {prefix} failed; resetting MCU and retrying in 2s...",

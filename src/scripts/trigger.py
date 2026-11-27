@@ -746,6 +746,28 @@ def main() -> int:
         help="Driver sigrok do analisador (padrão: fx2lafw p/ Saleae Logic 8ch; ex: saleae-logic16)",
     )
     parser.add_argument(
+        "--scope-out",
+        default=None,
+        help="Diretório (ou prefixo) para salvar os CSVs do osciloscópio SCPI (substitui o LA).",
+    )
+    parser.add_argument(
+        "--scope-resource",
+        default="/dev/usbtmc0",
+        help="Recurso SCPI do osciloscópio (ex: /dev/usbtmc0, 192.168.1.50:5025, USB0::...::INSTR)",
+    )
+    parser.add_argument(
+        "--scope-dialect",
+        choices=("generic", "tektronix", "keysight", "minipa", "hantek", "rigol", "siglent"),
+        default="generic",
+        help="Dialeto SCPI do osciloscópio (padrão: generic)",
+    )
+    parser.add_argument("--scope-trigger-ch", default="CH1", help="Canal do trigger GPIO (padrão: CH1)")
+    parser.add_argument("--scope-shunt-ch", default=None, help="Canal opcional do resistor shunt (ex: CH2)")
+    parser.add_argument("--scope-vbat-ch", default=None, help="Canal opcional da tensão da bateria (ex: CH3)")
+    parser.add_argument("--scope-shunt-ohms", type=float, default=1.0, help="Resistência do shunt em Ohms (padrão: 1.0)")
+    parser.add_argument("--scope-vdd", type=float, default=5.0, help="Tensão nominal VDD em Volts (padrão: 5.0)")
+    parser.add_argument("--scope-trigger-level", type=float, default=1.5, help="Limiar de trigger GPIO em Volts (padrão: 1.5)")
+    parser.add_argument(
         "--delay",
         type=float,
         default=0.05,
@@ -796,8 +818,33 @@ def main() -> int:
         print(f"Erro ao abrir {args.port}: {e}", file=sys.stderr)
         return 1
 
+    scope = None
+    if args.scope_out:
+        try:
+            from oscilloscope import ScopeConfig, ScpiOscilloscope
+            scope_cfg = ScopeConfig(
+                resource=args.scope_resource,
+                dialect=args.scope_dialect,
+                trigger_ch=args.scope_trigger_ch,
+                shunt_ch=args.scope_shunt_ch,
+                vbat_ch=args.scope_vbat_ch,
+                trigger_level_v=args.scope_trigger_level,
+                shunt_ohms=args.scope_shunt_ohms,
+                vdd_nominal_v=args.scope_vdd,
+                timeout_s=args.timeout,
+            )
+            scope = ScpiOscilloscope(scope_cfg)
+            print(f"[SCOPE] Conectado: {scope.identify()} ({args.scope_dialect} @ {args.scope_resource})")
+        except Exception as e:
+            print(
+                f"[SCOPE] ERRO: não foi possível conectar ao osciloscópio ({args.scope_resource}): {e}",
+                file=sys.stderr,
+            )
+            os.close(fd)
+            return 4
+
     la: SigrokLogicAnalyzer | Fx2LogicAnalyzer | None = None
-    if args.la_out:
+    if args.la_out and scope is None:
         if args.la_backend == "sigrok":
             la = SigrokLogicAnalyzer(samplerate=args.la_rate, driver=args.la_driver)
         else:
@@ -828,9 +875,26 @@ def main() -> int:
                     print(
                         f"\n--- [Rodada {r_idx}/{args.repeat} | Passo {step_idx}/{total_steps}: {c} ({OP_NAMES[c]})] ---"
                     )
+                if scope is not None:
+                    scope.arm_single()
+                    time.sleep(0.02)
                 res = run_single_cmd(fd, c, args.port, args.baud, args.timeout, state, args.msg, alg=args.alg)
                 if res is None:
                     return 2
+                if scope is not None:
+                    if not scope.wait_triggered(timeout_s=args.timeout):
+                        print(f"[SCOPE] Timeout aguardando trigger em {args.scope_trigger_ch} (passo {step_idx}).", file=sys.stderr)
+                        return 4
+                    csv_step = os.path.join(args.scope_out, f"r{r_idx:02d}_s{step_idx:02d}_{c}.csv")
+                    m_scope = scope.capture_step(csv_path=csv_step)
+                    if m_scope.get("t_scope_ms") is not None:
+                        res["t_scope_ms"] = m_scope["t_scope_ms"]
+                        res["cycles_scope"] = int(round(m_scope["t_scope_ms"] * 20_000))
+                        res["scope_channel"] = args.scope_trigger_ch
+                    for k_extra in ("current_ma", "current_peak_ma", "energy_uj", "vbat_v", "vbat_min_v"):
+                        if k_extra in m_scope:
+                            res[k_extra] = m_scope[k_extra]
+                    res["scope_csv"] = csv_step
                 results.append(res)
                 if step_idx < total_steps and args.delay > 0:
                     time.sleep(args.delay)
@@ -890,6 +954,8 @@ def main() -> int:
     finally:
         if la is not None:
             la.stop()
+        if scope is not None:
+            scope.close()
         os.close(fd)
 
 

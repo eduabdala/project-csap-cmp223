@@ -311,6 +311,20 @@ def load_flash(exp_dir: Path) -> pd.DataFrame:
     return flash
 
 
+def load_randomized_schedules(exp_dir: Path) -> pd.DataFrame:
+    """Consolida todos os schedule.json de execuções aleatorizadas em um único DataFrame tidy."""
+    rows = []
+    for f in sorted(glob.glob(str(exp_dir / "exp_*" / "schedule.json"))):
+        exp_name = Path(f).parts[-2]
+        with open(f, encoding="utf-8") as fh:
+            data = json.load(fh)
+        for idx, item in enumerate(data, 1):
+            row = {"experiment": exp_name, "schedule_order": idx}
+            row.update(item)
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def main() -> None:
     root = find_root(Path(__file__).parent)
     exp_dir = root / "data" / "experiments"
@@ -318,12 +332,16 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     hist, campaigns = load_history(exp_dir)
+    if "t_scope_ms" not in hist:
+        hist["t_scope_ms"] = np.nan
     hist.to_csv(out / "bench_history_tidy.csv", index=False)
     campaigns.to_csv(out / "campaigns_history.csv", index=False)
+    sched_df = load_randomized_schedules(exp_dir)
+    sched_df.to_csv(out / "randomized_executions.csv", index=False)
 
-    # Campanha principal: a mais recente com LA, os 3 algoritmos e o fatorial -O3 x -Os
+    # Campanha principal: a mais recente com LA ou Osciloscópio, os 3 algoritmos e o fatorial -O3 x -Os
     # (sem -O0). A campanha complementar -O0 (com controles -O3) vai para bench_O0_tidy.csv.
-    la = hist[hist.t_la_ms.notna()]
+    la = hist[hist.t_la_ms.notna() | hist.t_scope_ms.notna()]
     perfil = la.groupby("experiment").agg(
         n_alg=("algorithm", "nunique"), opts=("optimization", lambda s: set(s)))
     principal = perfil[(perfil.n_alg >= 3)
@@ -331,7 +349,7 @@ def main() -> None:
     la_exp = sorted(principal.index)[-1] if len(principal) else LA_EXP
 
     df = hist[hist.experiment == la_exp].copy()
-    df["t_exec_ms"] = df["t_la_ms"]
+    df["t_exec_ms"] = df["t_scope_ms"].fillna(df["t_la_ms"])
     df.to_csv(out / "bench_tidy.csv", index=False)
 
     o0_exps = sorted(perfil[perfil.opts.map(lambda o: "-O0" in o)].index)

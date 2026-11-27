@@ -39,6 +39,15 @@ shunt_ohms: 1.0     # NOMINAL value; the calibrated real one goes in calib.yaml
 serial_port: "/dev/ttyACM0"
 baud: 115200
 
+oscilloscope:
+  dialect: "generic"          # generic | tektronix | keysight | minipa | hantek | rigol | siglent
+  resource: "/dev/usbtmc0"    # or "192.168.1.50:5025" or VISA "USB0::...::INSTR"
+  trigger_ch: "CH1"           # GPIO D2 / PA0 (substitui o analisador lógico)
+  shunt_ch: "CH2"             # opcional: tensão sobre o resistor shunt (para corrente/energia)
+  vbat_ch: "CH3"              # opcional: tensão da bateria
+  trigger_level_v: 1.5
+  vdd_nominal_v: 5.0
+
 # Paths
 firmware_dir: "../firmware/atmega4809"   # or ../firmware/rp2040 (see its Makefile)
 raw_dir: "data/raw"

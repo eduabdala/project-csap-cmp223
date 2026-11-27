@@ -1593,3 +1593,61 @@ if (!tem_o0) {
                  slide_larg = 11, slide_alt = 4.5))
 }
 ```
+
+## 8. Medições com Osciloscópio (Latência, Corrente e Energia da Bateria)
+
+Quando a campanha é executada com `--use-scope` (substituindo o analisador lógico pelo osciloscópio SCPI para medir o pulso GPIO em `PA0` e, opcionalmente, a queda de tensão no resistor *shunt* e a tensão da bateria), os gráficos de corrente, energia por operação ($\mu\text{J}$) e tensão da bateria são gerados automaticamente abaixo.
+
+```{r scope-energy, fig.cap="Corrente média e energia consumida por operação medidas via osciloscópio (resistor shunt)."}
+scope_df <- df_raw |>
+  filter(operation %in% c("keygen", "encaps", "decaps"))
+
+has_energy <- "energy_uj" %in% names(scope_df) && any(!is.na(scope_df$energy_uj))
+has_vbat   <- "vbat_v" %in% names(scope_df) && any(!is.na(scope_df$vbat_v))
+
+if (!has_energy) {
+  cat("Sem medições de energia/shunt do osciloscópio nesta campanha (execute com `--use-scope --scope-shunt-ch CH2`).\n")
+} else {
+  scope_sum <- scope_df |>
+    filter(!is.na(energy_uj)) |>
+    mutate(alg = factor(LABEL[algorithm], levels = ALG_NIVEIS),
+           op = factor(OP_ROTULO[operation], levels = OP_ROTULO[1:3])) |>
+    group_by(alg, variant, optimization, op) |>
+    summarise(
+      n = n(),
+      current_ma_mean = mean(current_ma, na.rm = TRUE),
+      energy_uj_mean = mean(energy_uj, na.rm = TRUE),
+      energy_uj_sd = sd(energy_uj, na.rm = TRUE),
+      .groups = "drop"
+    )
+  print(scope_sum)
+
+  fig_scope_energy <- function() {
+    ggplot(scope_sum, aes(op, energy_uj_mean / 1000, fill = alg)) +
+      geom_col(position = position_dodge(width = 0.75), width = 0.65) +
+      facet_grid(variant ~ optimization) +
+      scale_fill_manual(values = PAL, name = NULL) +
+      scale_y_continuous(labels = rotulo_br(2), expand = expansion(mult = c(0, 0.12))) +
+      labs(x = NULL, y = "Energia média por operação (mJ)")
+  }
+  mostrar(salvar(fig_scope_energy, "scope_energy", alt = 3.0,
+                 slide = "slide_scope_energy.png", slide_larg = 11, slide_alt = 5.0))
+}
+```
+
+```{r scope-vbat, fig.cap="Tensão da bateria ao longo da ordem de execução das rodadas."}
+if (has_vbat) {
+  vbat_df <- scope_df |>
+    filter(!is.na(vbat_v)) |>
+    mutate(alg = factor(LABEL[algorithm], levels = ALG_NIVEIS))
+  fig_scope_vbat <- function() {
+    ggplot(vbat_df, aes(run_order, vbat_v, colour = alg)) +
+      geom_point(size = 1.1, alpha = 0.75) +
+      geom_line(linewidth = 0.35, alpha = 0.5) +
+      scale_colour_manual(values = PAL, name = NULL) +
+      labs(x = "Ordem de execução (run_order)", y = "Tensão da bateria (V)")
+  }
+  mostrar(salvar(fig_scope_vbat, "scope_vbat", alt = 2.4,
+                 slide = "slide_scope_vbat.png", slide_larg = 11, slide_alt = 4.5))
+}
+```

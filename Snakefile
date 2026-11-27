@@ -260,18 +260,38 @@ rule package:
         build_delivery_tgz(output[0])
 
 # ---- 6. Experimento completo de ponta a ponta (Bancada + Catálogo + Notebook + Slides + delivery.tgz) ----
+def _instrument_flags(cfg):
+    if str(cfg.get("use_scope", "false")).lower() in ("1", "true", "yes"):
+        parts = [
+            "--use-scope",
+            f"--scope-dialect {cfg.get('scope_dialect', 'generic')}",
+            f"--scope-resource {cfg.get('scope_resource', '/dev/usbtmc0')}",
+            f"--scope-trigger-ch {cfg.get('scope_trigger_ch', 'CH1')}",
+            f"--shunt-ohms {cfg.get('shunt_ohms', 1.0)}",
+            f"--vdd {cfg.get('vdd', 5.0)}",
+        ]
+        if cfg.get("scope_shunt_ch"):
+            parts.append(f"--scope-shunt-ch {cfg['scope_shunt_ch']}")
+        if cfg.get("scope_vbat_ch"):
+            parts.append(f"--scope-vbat-ch {cfg['scope_vbat_ch']}")
+        return " ".join(parts)
+    if str(cfg.get("use_la", "true")).lower() in ("0", "false", "no"):
+        return "--no-la"
+    return "--use-la"
+
 rule experiment:
     params:
         mode=config.get("mode", "bench"),
         port=config.get("port", config.get("serial_port", "/dev/ttyACM0")),
         n=config.get("iterations", 30),
         seed=config.get("seed", 42),
-        tag=config.get("tag", "bench_campanha_completa_la_nix"),
-        blocks=config.get("blocks", 5)
+        tag=config.get("tag", "bench_campanha_completa_nix"),
+        blocks=config.get("blocks", 5),
+        inst_flags=_instrument_flags(config)
     shell:
         r"""
         {ENV_PREFIX} {PYTHON} src/analysis/run_experiment.py \
-            --mode {params.mode} --port {params.port} \
+            --mode {params.mode} --port {params.port} {params.inst_flags} \
             --alg all --variants asm ref --opts O3 Os --clocks 20 \
             -n {params.n} --seed {params.seed} --blocks {params.blocks} \
             --tag {params.tag}
@@ -286,18 +306,19 @@ rule experiment:
         snakemake -j1 --forcerun package
         """
 
-# ---- 7. Apenas coleta física na bancada (ATmega4809 + Analisador Lógico 24 MHz) ----
+# ---- 7. Apenas coleta física na bancada (ATmega4809 + LA ou Osciloscópio SCPI) ----
 rule bench:
     params:
         port=config.get("port", config.get("serial_port", "/dev/ttyACM0")),
         n=config.get("iterations", 30),
         seed=config.get("seed", 42),
-        tag=config.get("tag", "bench_campanha_completa_la_nix"),
-        blocks=config.get("blocks", 5)
+        tag=config.get("tag", "bench_campanha_completa_nix"),
+        blocks=config.get("blocks", 5),
+        inst_flags=_instrument_flags(config)
     shell:
         r"""
         {ENV_PREFIX} {PYTHON} src/analysis/run_experiment.py \
-            --mode bench --port {params.port} \
+            --mode bench --port {params.port} {params.inst_flags} \
             --alg all --variants asm ref --opts O3 Os --clocks 20 \
             -n {params.n} --seed {params.seed} --blocks {params.blocks} \
             --tag {params.tag}
