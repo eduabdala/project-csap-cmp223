@@ -157,3 +157,15 @@ Abaixo estão os pontos de ação recomendados para atualização no artigo fina
 
 ### 6.3 Reprodutibilidade e Comandos do Apêndice A
 - Manter os comandos cross-platform documentados no Apêndice A (`python3 -m venv .venv` e `source .venv/bin/activate`).
+
+---
+
+## 7. Registro de Bancada e Diagnóstico ECDH `asm` (26/11/2026)
+
+- **Gravação e comunicação com bateria no `+5V` + USB sem fio VCC:**
+  - Validado que a Arduino Nano Every grava `.hex` via `jtag2updi` (`avrdude`) e comunica normalmente via UART (`115200` baud) alimentada apenas pela bateria no pino `+5V`, com cabo USB sem VCC (mantendo D+, D- e GND).
+  - Quando `stty -F /dev/ttyACM0 1200 hupcl` não acionar o modo `jtag2updi` do SAMD11, o touch em 1200 baud baixando explicitamente o pino DTR via `ioctl(TIOCMBIC)` resolve (`avrdude`: 35.392 bytes gravados e verificados para `firmware-kyber512-asm.hex`, seguido de `PONG` no `trigger.py P`).
+  - Para rodar `run_experiment.py --mode bench` sem o analisador lógico conectado, é necessário passar `--no-la` (pois `--use-la` é ativo por padrão).
+- **Causa raiz da falha de validação do ECDH `asm`:**
+  - Nos testes de bancada (`exp_20261126_231558_bench_campanha_completa_nix_2596`), `ecdh_ref_Os` validou 5/5 rodadas, enquanto `ecdh_asm_O3` e `ecdh_asm_Os` falharam 5/5 (`CHAVES DIFERENTES!`).
+  - Em `src/firmware/pqc/ecdh/asm/asm_avr.inc`, os blocos `__asm__ volatile` (`uECC_vli_clear`, `uECC_vli_set`, `uECC_vli_rshift1`, `uECC_vli_add`, `uECC_vli_sub`, `uECC_vli_mult`) não declaram `"memory"` na lista de clobbers (e `uECC_vli_add`/`uECC_vli_sub` passam `result` apenas como operando de entrada `"r" (r)`). Com `avr-gcc 13.2.0` (`-Os`/`-O3`) e *inlining*, o compilador pode reordenar/eliminar acessos à memória. Além disso, `src/firmware/atmega4809/Makefile` define `-DuECC_OPTIMIZATION_LEVEL=2`, caindo no laço da linha 904 de `asm_avr.inc` em vez de `FAST_MULT_ASM_32` (`>= 3`).

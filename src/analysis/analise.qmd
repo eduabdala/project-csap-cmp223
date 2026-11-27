@@ -946,7 +946,7 @@ Resumo do que esta seção mostra (valores da bateria #19 em
   de probabilidade normal, a grade nos *lag plots* e o MsgCrypt entre 0,02 e
   0,03 ms.
 - **ECDH `asm`:** não valida em nenhuma execução; os tempos não são de uma troca de chaves
-  correta.
+  correta. Causa identificada em `src/firmware/pqc/ecdh/asm/asm_avr.inc`: os blocos `asm volatile` (`uECC_vli_clear`, `uECC_vli_set`, `uECC_vli_rshift1`, `uECC_vli_add`, `uECC_vli_sub`, `uECC_vli_mult`) omitem `"memory"` na lista de clobbers (e em `add`/`sub` o ponteiro `result` é apenas operando de entrada), permitindo que o `avr-gcc 13.2.0` (`-Os`/`-O3`) reordene ou descarte acessos à memória durante o *inlining*; além disso, `uECC_OPTIMIZATION_LEVEL=2` no `Makefile` usa o laço da linha 904 em vez de `FAST_MULT_ASM_32` (`>= 3`).
 - **Semente fixa:** o padrão de rejeições do CTRU-Light se repete em toda configuração e
   bateria, e a mesma repetição se correlaciona entre baterias no CTRU-Light e
   no ECDH. É pseudorreplicação. Corrigido no firmware em `6374aca`.

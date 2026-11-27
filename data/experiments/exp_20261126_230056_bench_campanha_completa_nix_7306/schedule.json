@@ -1,0 +1,50 @@
+[
+  {
+    "block_order": 1,
+    "alg": "kyber512",
+    "variant": "ref",
+    "opt": "-O3",
+    "clock_mhz": 20.0,
+    "block": 1,
+    "n_reps": 10,
+    "status": "pending",
+    "started_at": null,
+    "finished_at": null
+  },
+  {
+    "block_order": 2,
+    "alg": "kyber512",
+    "variant": "asm",
+    "opt": "-Os",
+    "clock_mhz": 20.0,
+    "block": 1,
+    "n_reps": 10,
+    "status": "pending",
+    "started_at": null,
+    "finished_at": null
+  },
+  {
+    "block_order": 3,
+    "alg": "kyber512",
+    "variant": "ref",
+    "opt": "-Os",
+    "clock_mhz": 20.0,
+    "block": 1,
+    "n_reps": 10,
+    "status": "pending",
+    "started_at": null,
+    "finished_at": null
+  },
+  {
+    "block_order": 4,
+    "alg": "kyber512",
+    "variant": "asm",
+    "opt": "-O3",
+    "clock_mhz": 20.0,
+    "block": 1,
+    "n_reps": 10,
+    "status": "pending",
+    "started_at": null,
+    "finished_at": null
+  }
+]

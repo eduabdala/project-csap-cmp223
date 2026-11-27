@@ -1,0 +1,5 @@
+algorithm,variant,optimization,clock_mhz,flash_b,flash_kb,flash_free_pct
+kyber512,asm,-O3,20.0,23434,22.88,52.32
+kyber512,asm,-Os,20.0,14340,14.0,70.83
+kyber512,ref,-O3,20.0,45748,44.68,6.93
+kyber512,ref,-Os,20.0,35394,34.56,27.99
