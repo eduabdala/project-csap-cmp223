@@ -96,6 +96,8 @@
             numpy
             pandas
             pyyaml
+            matplotlib
+            pillow
           ] ++ [ pyDOE3 ]))
         ];
       in
@@ -132,17 +134,30 @@
           '';
         };
 
-        # Firmware build as a derivable/reproducible package.
+        # Firmware build as a derivable/reproducible package (all 12 combinations).
         # Requires pqc/<alg>/<variant>/ to be vendored first (vendor-pqc.sh).
         packages.firmware = pkgs.stdenv.mkDerivation {
           pname = "avr-pqc-bench-firmware";
           version = "0.1.0";
           src = ./src/firmware;
           nativeBuildInputs = with pkgs.pkgsCross.avr.buildPackages; [ gcc binutils ];
-          buildPhase = "make -C atmega4809 all";
+          buildPhase = ''
+            mkdir -p dist
+            for alg in kyber512 ctru-light ecdh; do
+              for var in asm ref; do
+                for opt in O3 Os; do
+                  make -C atmega4809 clean
+                  make -C atmega4809 ALG=$alg VARIANT=$var OPT=-$opt F_CPU=20000000UL all
+                  for ext in hex elf map; do
+                    cp "atmega4809/build/firmware-$alg-$var.$ext" "dist/firmware-$alg-$var-20MHz-$opt.$ext"
+                  done
+                done
+              done
+            done
+          '';
           installPhase = ''
             mkdir -p $out
-            cp atmega4809/build/*.hex atmega4809/build/*.elf atmega4809/build/*.map $out/ 2>/dev/null || true
+            cp dist/* $out/
           '';
         };
       });

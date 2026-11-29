@@ -5,6 +5,7 @@
 #   snakemake -j1                # Compila firmwares + design + catálogo + análise (Quarto/R) + slides
 #   snakemake -n                 # Dry-run: inspeciona o DAG sem executar
 #   snakemake -j1 firmware       # Compila apenas os 12 firmwares bare-metal do ATmega4809
+#   snakemake -j1 sut_figures    # Regenera as figuras do SUT (esquemático, bancada e fluxo v3)
 #   snakemake -j1 artigo         # Compila artigo/main.pdf (template ACM)
 #   snakemake -j1 bench          # Apenas coleta física na bancada (ATmega4809 + LA)
 #   snakemake -j1 experiment     # Coleta física na bancada + atualiza todo o pipeline
@@ -123,7 +124,27 @@ rule all:
 
 
 # ---- 0. Compilação bare-metal dos 12 firmwares AVR (ATmega4809 @ 20 MHz) ----
+FW_COMMON_SRCS = sorted(
+    glob.glob("src/firmware/common/*.c") + glob.glob("src/firmware/common/*.h")
+)
+
+
+def _firmware_inputs(wildcards):
+    pqc_dir = f"src/firmware/pqc/{wildcards.alg}/{wildcards.var}"
+    pqc_srcs = sorted(
+        f for f in glob.glob(f"{pqc_dir}/**/*", recursive=True) if os.path.isfile(f)
+    )
+    return [
+        "src/firmware/atmega4809/Makefile",
+        "src/firmware/atmega4809/main.c",
+        *FW_COMMON_SRCS,
+        *pqc_srcs,
+    ]
+
+
 rule build_firmware:
+    input:
+        _firmware_inputs,
     output:
         hex="src/firmware/atmega4809/build/firmware-{alg}-{var}-20MHz-{opt}.hex",
     shell:
@@ -203,6 +224,20 @@ rule slides:
         """
 
 
+# ---- 4b. Figuras vetoriais e fluxo animado do SUT (esquemático e bancada v3) ----
+rule sut_figures:
+    input:
+        "slides/figures/src/gerar_figuras_sut.py",
+    output:
+        "slides/figures/sut_bancada_v3.svg",
+        "slides/figures/sut_bancada_v3.pdf",
+        "slides/figures/sut_esquematico_v3.svg",
+        "slides/figures/sut_esquematico_v3.pdf",
+        "slides/figures/sut_fluxo_v3.gif",
+    shell:
+        "python3 {input}"
+
+
 # ---- 5. Artigo final em LaTeX (template ACM, compilado sob demanda) ----
 rule artigo:
     input:
@@ -214,6 +249,9 @@ rule artigo:
         "artigo/main.pdf",
     shell:
         r"""
+        mkdir -p artigo/tables artigo/figures
+        cp -f results/tables/*.tex artigo/tables/
+        cp -f results/figures/*.tex results/figures/*.pdf results/figures/*.png artigo/figures/
         cd artigo
         pdflatex -interaction=nonstopmode -halt-on-error main.tex
         bibtex main

@@ -68,11 +68,11 @@ PQCDIR   := ../pqc/$(ALG)/$(VARIANT)
 ASMSRC   := $(if $(filter asm,$(VARIANT)),$(wildcard $(PQCDIR)/*.S $(PQCDIR)/*/*.S),)
 
 # ---- Sources ------------------------------------------------
-BUILD    := build
+BUILD    ?= build
 TARGET   := firmware-$(ALG)-$(VARIANT)
 
 # ---- Flags --------------------------------------------------
-DFP_DIR   := $(firstword $(wildcard .dfp ../\.dfp))
+DFP_DIR   := $(firstword $(wildcard .dfp ../.dfp))
 DFP_FLAGS := $(if $(DFP_DIR),-B $(DFP_DIR)/gcc/dev/$(MCU) -I $(DFP_DIR)/include,)
 CFLAGS   := -mmcu=$(MCU) $(DFP_FLAGS) -mrelax -mcall-prologues -DF_CPU=$(F_CPU) -DBAUD_RATE=$(BAUD) $(SIZEDEFS) \
             $(OPT) -std=gnu11 -Wall -Wextra \

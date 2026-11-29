@@ -83,6 +83,7 @@ snakemake -j1 clean         # Remove todos os artefatos gerados (preserva códig
 snakemake -j1 firmware       # Compila apenas os 12 firmwares bare-metal (.hex) do ATmega4809
 snakemake -j1 analysis       # Roda apenas ingestão + caderno Quarto (gera analise.html, figuras e tabelas)
 snakemake -j1 slides         # Gera PDFs e HTMLs dos slides em results/slides/
+snakemake -j1 sut_figures    # Regenera as figuras vetoriais e o fluxo animado do SUT (v3)
 snakemake -j1 artigo         # Compila artigo/main.pdf (template ACM)
 snakemake -j1 bench          # Executa apenas a coleta na bancada (ATmega4809 + LA) e atualiza catalog.csv
 snakemake -j1 experiment     # Coleta completa na bancada + atualiza catálogo, análise e slides
@@ -104,8 +105,10 @@ snakemake -j1 experiment --config port=/dev/ttyACM0 iterations=30 blocks=5 tag=m
 
 | Caminho | Conteúdo |
 | :--- | :--- |
-| `flake.nix`, `flake.lock` | Ambiente declarativo Nix: `avr-gcc 13.2.0`, `avrdude`, `sigrok-cli`, Snakemake, Python (`numpy`, `pandas`, `pyyaml`, `pyDOE3`), R (`tidyverse`, `patchwork`, `ggdist`, `car`, `emmeans`, `tikzDevice`), Quarto, TeX Live e Node.js |
-| `Snakefile` | Fonte única de automação (firmwares, DOE, catálogo, ingestão, análise, slides, artigo e coleta) |
+| `flake.nix`, `flake.lock` | Ambiente declarativo Nix: `avr-gcc 13.2.0`, `avrdude`, `sigrok-cli`, Snakemake, Python (`numpy`, `pandas`, `pyyaml`, `matplotlib`, `pillow`, `pyDOE3`), R (`tidyverse`, `patchwork`, `ggdist`, `car`, `emmeans`, `tikzDevice`), Quarto, TeX Live e Node.js |
+| `Snakefile` | Fonte única de automação (firmwares, DOE, catálogo, ingestão, análise, slides, figuras do SUT, artigo e coleta) |
+| `.github/workflows/build.yml` | CI reprodutível no GitHub Actions via Nix + Snakemake (gera slides, relatório HTML e `artigo/main.pdf`) |
+| `docs/diagnostico-4plots.md` | Diagnóstico técnico dos 4-plots das baterias #17 a #19, fatores de controle e plano corretivo |
 | `src/analysis/prepare.py` | Ingestão dos dados brutos de `data/experiments/` para bases *tidy* em `results/processed/` |
 | `src/analysis/analise.qmd` | Caderno Quarto em R: diagnósticos (4-plots, controle experimental), estatística descritiva, IC 95%, Welch, ANOVA tipo II (`car`), `emmeans`, relatório HTML, tabelas LaTeX e figuras |
 | `src/analysis/R/tema.R` | Tema visual `ggplot2` e exportação simultânea em TikZ (`.tex` com Linux Libertine do `acmart`), `.pdf`, `.png` e versão de slide |
@@ -118,7 +121,7 @@ snakemake -j1 experiment --config port=/dev/ttyACM0 iterations=30 blocks=5 tag=m
 | `src/firmware/common/` | Interface KEM comum (`kem.h`), adaptadores por algoritmo e `rng_glue.c` |
 | `src/firmware/pqc/` | Fontes em C e Assembly AVR (`kyber512`, `ctru-light`, `ecdh`), cada uma com `VENDOR.txt` |
 | `data/experiments/` | Dados brutos das **19 campanhas reais de bancada** e `catalog.csv` |
-| `slides/` | Apresentações em Marp (`01-proposta.md`, `02-parcial.md`), temas UFRGS e `figures/bancada.jpg` |
+| `slides/` | Apresentações em Marp (`01-proposta.md`, `02-parcial.md`), temas UFRGS, `figures/bancada.jpg`, figuras do SUT (`sut_*_v3.{svg,pdf,gif}`) e gerador (`figures/src/gerar_figuras_sut.py`) |
 | `artigo/` | Template do artigo final em LaTeX (`acmart.cls` v2.14, `ACM-Reference-Format.bst`, `main.tex`, `referencias.bib`) |
 | `results/` | Saídas geradas pelo pipeline (`processed/`, `figures/`, `tables/`, `slides/`) |
 
@@ -135,5 +138,5 @@ snakemake -j1 experiment --config port=/dev/ttyACM0 iterations=30 blocks=5 tag=m
 | :--- | :--- | :--- |
 | [CTRU-Light-and-PQC-on-AVR](https://github.com/whYBeKim/CTRU-Light-and-PQC-on-AVR) (MIT) | Kyber-512 e CTRU-Light, `ref` e `asm` | `fb07b9573fcdb0f4f662ad6594191fc09597907a` |
 | [micro-ecc](https://github.com/kmackay/micro-ecc) (BSD-2) | ECDH secp256r1, `ref` e `asm` | `541b3a78026420a3e369c4c9281c396b5e531113` |
-| Microchip ATmega DFP 3.3.279 (Apache-2.0) | Headers, startup e specs do ATmega4809 | `src/firmware/atmega4809/.dfp/Microchip.ATmega_DFP.pdsc` |
+| Microchip ATmega DFP 3.3.279 (Apache-2.0) | Headers, startup e specs do ATmega4809 | `src/firmware/atmega4809/.dfp/include/component-version.h` |
 | ACM Primary Article Template (`acmart`) | Classe e estilo bibliográfico do artigo | v2.14 (`e95a605018`) |

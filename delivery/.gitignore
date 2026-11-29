@@ -1,4 +1,5 @@
 # Dependências e ambientes locais
+.venv/
 node_modules/
 .snakemake/
 .env
@@ -23,7 +24,7 @@ results/tables/*
 results/slides/*
 !results/slides/.gitkeep
 
-# Figuras de slides geradas pelo analise.qmd (mantém bancada.jpg)
+# Figuras PNG de slides geradas por analise.qmd e gerar_figuras_sut.py (mantém bancada.jpg e vetores/GIF do SUT)
 slides/figures/*.png
 slides/*.pdf
 
@@ -32,6 +33,9 @@ data/experiments/exp_*/figures/
 data/experiments/exp_*/report.md
 data/experiments/exp_*/summary.csv
 data/experiments/exp_*/raw/runs.csv
+
+# CSVs de Logic Analyzer > 100 MiB (limite do GitHub)
+data/experiments/exp_*/raw/la_ecdh_ref_*.csv
 
 # Cache do tikzDevice e saídas do Quarto (analise.qmd)
 results/.cache/
